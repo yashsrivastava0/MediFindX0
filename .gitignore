@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual environments
+venv/
+.env
+
+# Data and cache
+med/data/
+med/cache/
+*.sqlite3
+
+# System
+.DS_Store
+Thumbs.db
