@@ -1,169 +1,161 @@
+"""Agent A - Identification & Classification.
+
+Resolves a canonical medicine name from three input modes:
+  - Text  : normalize a typed/voice name (LLM, with raw fallback)
+  - Image : read the medicine name off a photo of the pack/strip (free VLM)
+  - URL   : robustly scrape a pharmacy page and extract the name (BS4 + LLM)
+
+All paths return a clean medicine name string that feeds the rest of the
+pipeline. Degrades gracefully when the LLM / VLM is unavailable.
+"""
+import re
+from typing import Optional
+
 import requests
 from bs4 import BeautifulSoup
-import re
-import os
 
-def scrape_medicine_from_url(url):
-    """
-    Agent A: Scrapes medicine name from URL and extracts relevant information.
-    """
-    if not url or not url.strip():
-        return """🔗 **Link Analysis Status**
-    
-**Error:** No URL provided.
-    
-**How to use link scraping:**
-1. **Paste a medicine/product URL** from any pharmacy website
-2. **Click 'Extract Medicine Name'** to scrape the medicine information
-3. **Use the extracted name** for detailed information search
-    
-**Supported websites:**
-• Pharmacy websites (1mg, Netmeds, PharmEasy, etc.)
-• Medical information sites
-• Product pages with medicine details
-    
-**Tips for best results:**
-• Use URLs from reputable pharmacy websites
-• Ensure the page contains medicine/product information
-• Copy the complete URL including product details"""
-    
+import config
+from agents import llm_client
+
+_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"}
+
+
+def identify_from_text(text: str) -> str:
+    """Normalize a free-text medicine query to a clean name."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if not config.has_openrouter():
+        return _basic_clean(text)
     try:
-        # Clean the URL
-        url = url.strip()
-        if not url.startswith(('http://', 'https://')):
-            url = 'https://' + url
-        
-        # Fetch the webpage
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-        }
-        
-        response = requests.get(url, headers=headers, timeout=10)
-        response.raise_for_status()
-        
-        # Parse the HTML
-        soup = BeautifulSoup(response.text, 'html.parser')
-        
-        # Extract medicine name using various selectors
-        medicine_name = None
-        
-        # Common selectors for medicine names
-        selectors = [
-            'h1', 'h2', '.product-title', '.medicine-name', '.drug-name',
-            '[class*="title"]', '[class*="name"]', '[class*="product"]',
-            'title', '.product-name', '.item-name'
+        msg = [
+            {"role": "system", "content": "Extract the single medicine/product name from the user's text. "
+                                          "Return ONLY the clean generic or brand name (e.g. 'Crocin 650mg' -> 'Crocin'). "
+                                          "No dosage, no packaging words, no explanation."},
+            {"role": "user", "content": text},
         ]
-        
-        # Common medicine keywords
-        medicine_keywords = [
-            'tablet', 'capsule', 'syrup', 'injection', 'cream', 'gel', 'drops',
-            'paracetamol', 'aspirin', 'ibuprofen', 'amoxicillin', 'metformin',
-            'omeprazole', 'atorvastatin', 'amlodipine', 'losartan', 'metoprolol',
-            'pantoprazole', 'diclofenac', 'ceftriaxone', 'azithromycin',
-            'doxycycline', 'ciprofloxacin', 'levofloxacin', 'ofloxacin',
-            'norfloxacin', 'spironolactone', 'furosemide', 'hydrochlorothiazide',
-            'atenolol', 'propranolol', 'carvedilol', 'bisoprolol', 'nebivolol',
-            'ramipril', 'enalapril', 'lisinopril', 'perindopril', 'trandolapril',
-            'benazepril', 'quinapril', 'moexipril', 'fosinopril', 'captopril',
-            'telmisartan', 'olmesartan', 'candesartan', 'irbesartan', 'valsartan',
-            'azilsartan', 'eprosartan', 'torsemide', 'bumetanide', 'indapamide',
-            'chlorthalidone', 'metolazone', 'xipamide', 'clopidogrel', 'ticagrelor',
-            'prasugrel', 'ticlopidine', 'dipyridamole', 'warfarin', 'dabigatran',
-            'rivaroxaban', 'apixaban', 'edoxaban', 'fondaparinux', 'heparin',
-            'enoxaparin', 'dalteparin', 'tinzaparin', 'nadroparin', 'bemiparin',
-            'certoparin', 'reviparin', 'danaparoid', 'sulodexide'
-        ]
-        
-        for selector in selectors:
-            elements = soup.select(selector)
-            for element in elements:
-                text = element.get_text(strip=True)
-                if text and len(text) > 3 and len(text) < 100:
-                    # Check if it looks like a medicine name
-                    text_lower = text.lower()
-                    if any(keyword in text_lower for keyword in medicine_keywords):
-                        medicine_name = text
-                        break
-            if medicine_name:
-                break
-        
-        # If no medicine name found, try to extract from title or meta tags
-        if not medicine_name:
-            title = soup.find('title')
-            if title:
-                title_text = title.get_text(strip=True)
-                title_lower = title_text.lower()
-                # Look for medicine patterns in title
-                if any(keyword in title_lower for keyword in medicine_keywords):
-                    medicine_name = title_text
-        
-        if medicine_name:
-            return f"""🔗 **Link Analysis Complete**
-    
-**Extracted Medicine Name:** {medicine_name}
-    
-**Next Steps:**
-• Click 'Search by Name' to get detailed information
-• Or proceed to 'Info & Prices' tab for comprehensive details
-• Use the extracted name to search for medicine information
-    
-**Note:** This is the medicine name extracted from the provided URL. For best results, verify the medicine name is correct before proceeding."""
-        else:
-            return """🔗 **Link Analysis Complete**
-    
-**Result:** No medicine name detected in the provided URL.
-    
-**Possible reasons:**
-• URL doesn't contain medicine/product information
-• Website structure is not recognized
-• Page content is not accessible
-    
-**Suggestions:**
-• Try a different medicine/product URL
-• Use URLs from reputable pharmacy websites
-• Ensure the page contains medicine details
-• Try typing the medicine name directly instead"""
-    
-    except requests.exceptions.RequestException as e:
-        return f"""🔗 **Link Analysis Error**
-    
-**Error:** Unable to access the provided URL.
-    
-**Possible reasons:**
-• URL is invalid or inaccessible
-• Website is blocking automated access
-• Network connection issues
-• URL requires authentication
-    
-**Solutions:**
-• Check if the URL is correct and accessible
-• Try a different medicine/product URL
-• Use URLs from reputable pharmacy websites
-• Try typing the medicine name directly instead
-    
-**Alternative Methods:**
-• Use the text input field for direct entry
-• Use voice input for hands-free operation
-• The app will still provide all other features normally"""
-    
-    except Exception as e:
-        return f"""🔗 **Link Analysis Error**
-    
-**Error:** {str(e)}
-    
-**Troubleshooting:**
-• Check if the URL is valid and accessible
-• Try a different medicine/product URL
-• Ensure the page contains medicine information
-• Try typing the medicine name directly instead
-    
-**Alternative Methods:**
-• Use the text input field for direct entry
-• Use voice input for hands-free operation
-• The app will still provide all other features normally"""
+        out = llm_client.chat(msg, temperature=0.0, max_tokens=40, use_cache=True)
+        name = _basic_clean(out)
+        return name or _basic_clean(text)
+    except Exception:
+        return _basic_clean(text)
+
+
+def identify_from_image(image_path: str) -> str:
+    """Use the free VLM to read the medicine name from a photo of the pack."""
+    if not image_path:
+        return ""
+    if not config.has_openrouter():
+        return ""
+    instruction = (
+        "This is a photo of a medicine strip, bottle, or box. Read the printed text and "
+        "identify the medicine/product name. Return ONLY the medicine name (brand or generic), "
+        "with no dosage form, no strength, and no extra words. If you cannot read it, return 'UNKNOWN'."
+    )
+    try:
+        out = llm_client.vision_describe(image_path, instruction, max_tokens=40)
+        name = _basic_clean(out)
+        if name.upper() == "UNKNOWN" or not name:
+            return ""
+        return name
+    except Exception:
+        return ""
+
+
+def identify_from_url(url: str) -> str:
+    """Scrape a pharmacy/product URL and extract the medicine name."""
+    if not url or not url.strip():
+        return ""
+    url = url.strip()
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    try:
+        resp = requests.get(url, headers=_UA, timeout=12)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        # 1) OpenGraph / meta title (most reliable across pharmacy sites)
+        candidates = []
+        og = soup.find("meta", property="og:title")
+        if og and og.get("content"):
+            candidates.append(og["content"].strip())
+        if soup.title and soup.title.string:
+            candidates.append(soup.title.string.strip())
+        for sel in ["h1", ".product-title", "[class*=ProductTitle]",
+                    "[class*=drug-name]", "[class*=medicine-name]", "h2"]:
+            for el in soup.select(sel):
+                t = el.get_text(strip=True)
+                if t and 3 < len(t) < 120:
+                    candidates.append(t)
+        # Strip site suffixes like " | 1mg" / "- Netmeds"
+        joined = " | ".join(candidates)
+        if not joined:
+            return ""
+
+        if config.has_openrouter():
+            try:
+                msg = [
+                    {"role": "system", "content": "From the page text, extract the single medicine/product name. "
+                                                  "Return ONLY the name (brand or generic), no site name, no dosage form, "
+                                                  "no extra words."},
+                    {"role": "user", "content": joined[:1500]},
+                ]
+                out = llm_client.chat(msg, temperature=0.0, max_tokens=40, use_cache=True)
+                name = _basic_clean(out)
+                if name:
+                    return name
+            except Exception:
+                pass
+        # Fallback: heuristic cleanup of the first candidate
+        return _clean_title(candidates[0])
+    except Exception:
+        return ""
+
+
+def _basic_clean(s: str) -> str:
+    s = (s or "").strip().strip('"').strip("'").strip(".")
+    # Drop common dosage/form tail words for a cleaner name
+    s = re.sub(r"\b\d+\s?(?:mg|mcg|ml|gm|g|iu|tablets?|capsules?|syrup|injection)\b.*$", "", s, flags=re.I)
+    # Drop a trailing bare strength number (e.g. "Paracetamol 500" -> "Paracetamol")
+    s = re.sub(r"\s+\d{1,4}\s*$", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:60]
+
+
+def _clean_title(t: str) -> str:
+    t = re.split(r"\s*[|\-\u2013\u2014]\s*", t)[0]  # drop " | 1mg" etc.
+    return _basic_clean(t)
+
+
+# ---- Public API (kept for app.py compatibility) ----
+def identify(text: Optional[str] = None, image_path: Optional[str] = None,
+             url: Optional[str] = None) -> str:
+    """Resolve a medicine name from whichever input is provided."""
+    if image_path:
+        n = identify_from_image(image_path)
+        if n:
+            return n
+    if url:
+        n = identify_from_url(url)
+        if n:
+            return n
+    if text:
+        n = identify_from_text(text)
+        if n:
+            return n
+    return ""
+
+
+def scrape_medicine_from_url(url: str) -> str:
+    """Compatibility wrapper: returns a short status string + extracted name."""
+    name = identify_from_url(url)
+    if name:
+        return f"Extracted Medicine Name: {name}"
+    return ("No medicine name detected from the URL. "
+            "Try typing the medicine name directly or uploading a photo.")
+
 
 def ocr_and_classify(image_path, manual_text=None):
-    """
-    Legacy function - now redirects to URL scraping for consistency
-    """
-    return "This feature has been replaced with URL scraping. Please use the URL input field instead."
+    """Compatibility wrapper for legacy callers/tests."""
+    return identify(image_path=image_path, text=manual_text) or "Could not identify medicine from image."

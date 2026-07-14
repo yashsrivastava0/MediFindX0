@@ -1,63 +1,89 @@
+---
+title: MediFindX
+emoji: 🏥
+colorFrom: teal
+colorTo: blue
+sdk: gradio
+app_file: app.py
+pinned: false
+tags:
+  - medical
+  - healthcare
+  - llm
+  - gemini
+  - openrouter
+  - medicine
+license: mit
+---
+
 # MediFindX
 
-A modular, multi-agent medicine/product info and price finder for Hugging Face Spaces, built with Gradio.
+AI-powered medicine information — type a name, snap a photo, or speak. Get a grounded, personalized report in seconds.
 
-## Features
-- Upload/capture image for medicine/product scanning (OCR)
-- Text and voice input (Whisper ASR)
-- Info retrieval, price comparison, alternatives, dosing, symptom checker
-- Map-based nearest pharmacy finder
-- PDF export, tooltips, privacy banner, and more
+> 🏥 Educational use only. Not a substitute for professional medical advice.
 
-## Agent Architecture
-| Agent | Role | File |
-|-------|------|------|
-| A | OCR & Classification | agents/agent_a_ocr_classify.py |
-| B | Info Retrieval | agents/agent_b_info_retrieval.py |
-| C | Price Finder | agents/agent_c_price_finder.py |
-| D | Alternative Suggest | agents/agent_d_alternative_suggest.py |
-| E | Voice Input | agents/agent_e_voice_input.py |
-| F | Location Finder | agents/agent_f_location_finder.py |
-| G | Dosing Advisor | agents/agent_g_dosing_advisor.py |
-| H | FAQ & Symptom Assistant | agents/agent_h_faq_symptom_assistant.py |
-| I | Aggregator | agents/agent_i_aggregator.py |
+## One page, two modes
 
-## Folder Structure
+- **I know the medicine** — text, photo (AI vision), pharmacy URL, or voice → full analysis
+- **I have symptoms** — describe how you feel → AI recommends medicines with rationale
+
+- **Hero search** — text, photo (AI vision), pharmacy URL, or voice.
+- **Quick chips** — one-click demo for Paracetamol, Crocin, Azithromycin, etc.
+- **Animated 4-step progress** — Identify → Ground → Analyze → Render.
+- **Beautiful report** — stat cards, color-coded severity, alternatives comparison table, red-flag alerts.
+- **PDF export** — one-click download.
+- **Real pharmacy map** — OpenStreetMap, no fake markers.
+- **Inline chat** — ask follow-ups about the medicine.
+
+## How it works
+
+1. **Identify** — resolve the medicine name from text, photo (Gemini multimodal vision), URL, or voice (Groq Whisper / browser speech).
+2. **Ground** — pull verified facts from RxNorm (NIH), openFDA (official labels), and Wikipedia.
+3. **Synthesize** — Gemini 3.5 Flash (15 RPM free tier) merges facts into a structured, personalized report. OpenRouter free models as fallback.
+4. **Render** — JSON → polished HTML cards + PDF.
+
+## Multi-provider (zero exhaustion)
+
+| Provider | Role | Free Limit |
+|----------|------|-----------|
+| **Gemini** `gemini-3.5-flash` | Primary — all analysis, chat, image ID | 15 RPM |
+| **OpenRouter** free models | Fallback chain (4 models) | Variable |
+| **Circuit breaker** | Prevents exhaustion: 3× 429 → 60s blacklist | Auto |
+
+If both providers are down, the app shows grounded FDA/Wikipedia data.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env   # add your keys
+python app.py
 ```
-med/
-├── agents/           # Agent modules (A-I)
-├── utils/            # Utilities
-├── frontend/         # Gradio UI components
-├── data/             # Sample/demo data
-├── config/           # Config files
-├── tests/            # Unit/integration tests
-├── app.py            # Main app entry point
-├── requirements.txt  # Dependencies
-├── README.md         # This file
-├── .gitignore        # Ignore venv, cache, etc.
+
+## Environment (`.env`)
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `GEMINI_API_KEY` | Yes | Free from [aistudio.google.com](https://aistudio.google.com/app/apikey) |
+| `OPENROUTER_API_KEY` | Yes | Free from [openrouter.ai/keys](https://openrouter.ai/keys) |
+| `GROQ_API_KEY` | No | Free from [console.groq.com/keys](https://console.groq.com/keys) for voice |
+
+## Deploy to Hugging Face
+
+1. Create a **Gradio** Space and push this repo.
+2. Set `GEMINI_API_KEY` + `OPENROUTER_API_KEY` (and `GROQ_API_KEY`) as Space Secrets.
+3. Spaces auto-installs `requirements.txt` and runs `app.py`.
+
+## Tests
+
+```bash
+pytest tests/ -q
 ```
 
-## Quick Start
-1. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-2. Run the app:
-   ```bash
-   python app.py
-   ```
-3. Open the Gradio link in your browser.
+Keyless by default; network calls are mocked.
 
-## Hugging Face Spaces Deployment
-- Push the repo to your Hugging Face Space.
-- Set your API keys in a `.env` file (see example in repo).
-- Spaces will auto-install from `requirements.txt` and run `app.py`.
+## Tech
 
-## Troubleshooting & FAQ
-- **OCR not working?** Make sure Tesseract is installed and in your PATH.
-- **Voice input slow?** Whisper runs locally; use smaller models for speed.
-- **API errors?** Check your `.env` keys and internet connection.
-- **Want to add more agents?** Copy the agent template and register in `app.py`.
+Gradio · Gemini 3.5 Flash · OpenRouter · RxNorm · openFDA · Wikipedia · OpenStreetMap · Folium · fpdf
 
-## License
-Open-source, for educational/demo use only.
+*Created by Yash Srivastava — [LinkedIn](https://www.linkedin.com/in/yash-srivastava-bbd) · [GitHub](https://github.com/yashsrivastava0)*

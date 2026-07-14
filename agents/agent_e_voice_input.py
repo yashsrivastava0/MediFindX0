@@ -1,118 +1,52 @@
-import whisper  # This is correct if you have openai-whisper installed
+"""Agent E - Voice Input.
+
+Strategy (all free):
+  1. If GROQ_API_KEY is set  -> Groq's free, fast Whisper (server-side).
+  2. Otherwise               -> browser Web Speech API (handled in the UI via
+                                a small JS mic widget; this function then only
+                                runs when a server-side path is available).
+  3. If neither works        -> clear guidance to type instead.
+
+Groq's API is OpenAI-compatible (/openai/v1/audio/transcriptions).
+"""
 import os
 
-def transcribe_audio(audio_path):
-    """
-    Agent E: Voice transcription with better error handling and user guidance.
-    """
+import config
+import requests
+
+
+def transcribe_audio(audio_path: str) -> str:
+    """Transcribe an audio file to text. Returns clean text or guidance."""
     if not audio_path or not os.path.exists(audio_path):
-        return """🎤 **Voice Input Status**
+        return ("No audio provided. Use the microphone, or just type the medicine name "
+                "if voice isn't available on your device.")
 
-**Error:** No audio file provided or file not found.
+    if not config.has_groq():
+        return ("Voice transcription needs a GROQ_API_KEY (free, from console.groq.com/keys) "
+                "set as a Space Secret. Without it, please type the medicine name instead, "
+                "or use the in-browser mic if available.")
 
-**How to use voice input:**
-1. **Record audio** using the microphone button
-2. **Upload an audio file** (MP3, WAV, M4A formats supported)
-3. **Click 'Transcribe'** to convert speech to text
-
-**Tips for best results:**
-• Speak clearly and at a normal pace
-• Minimize background noise
-• Keep the microphone close to your mouth
-• Use short, clear phrases for medicine names"""
-    
     try:
-        model = whisper.load_model("base")
-        result = model.transcribe(audio_path)
-        
-        if not result["text"] or result["text"].strip() == "":
-            return """🎤 **Voice Transcription Complete**
-
-**Result:** No speech detected in the audio.
-
-**Possible reasons:**
-• Audio file contains only background noise
-• Speech was too quiet or unclear
-• Audio file is corrupted or empty
-• Microphone was not properly activated
-
-**Suggestions:**
-• Try recording again with clearer speech
-• Speak louder and more clearly
-• Ensure microphone is working properly
-• Check audio file quality before uploading"""
-        
-        transcribed_text = result["text"].strip()
-        
-        return f"""🎤 **Voice Transcription Complete**
-
-**Transcribed Text:** "{transcribed_text}"
-
-**Next Steps:**
-• Copy this text to the medicine name field
-• Click 'Search by Name' to get detailed information
-• Or use the transcribed text in other features
-
-**Note:** Verify the transcribed text is correct before proceeding with medicine searches."""
-        
-    except RuntimeError as e:
-        if "ffmpeg" in str(e).lower():
-            return """🎤 **Voice Transcription Error**
-
-**Error:** ffmpeg is not installed on your system.
-
-**What this means:**
-• The voice transcription feature requires ffmpeg
-• This is a system dependency for audio processing
-
-**Solutions:**
-1. **For Windows:** Download ffmpeg from https://ffmpeg.org/download.html
-2. **For Mac:** Install via Homebrew: `brew install ffmpeg`
-3. **For Linux:** Install via package manager: `sudo apt-get install ffmpeg`
-
-**Alternative Methods:**
-• Type medicine names directly in the text field
-• Upload images for OCR processing
-• Use the app's other features normally
-
-**Current Workaround:**
-• Text input works normally
-• Image upload works normally
-• All other features are available"""
-        
-        else:
-            return f"""🎤 **Voice Transcription Error**
-
-**Error:** {str(e)}
-
-**Troubleshooting:**
-• Check if the audio file is valid and not corrupted
-• Try recording a new audio file
-• Ensure audio format is supported (MP3, WAV, M4A)
-• Try using text input instead
-
-**Alternative Methods:**
-• Use the text input field for direct entry
-• Upload images for OCR processing
-• Use the app's other features normally"""
-    
+        return _groq_transcribe(audio_path)
     except Exception as e:
-        return f"""🎤 **Voice Transcription Error**
+        return f"Voice transcription failed ({str(e)[:80]}). Please type the medicine name instead."
 
-**Unexpected Error:** {str(e)}
 
-**Troubleshooting:**
-• Try recording a new audio file
-• Check audio file format and quality
-• Ensure microphone permissions are granted
-• Try using text input instead
+def _groq_transcribe(audio_path: str) -> str:
+    url = "https://api.groq.com/openai/v1/audio/transcriptions"
+    headers = {"Authorization": f"Bearer {config.GROQ_API_KEY}"}
+    model = "whisper-large-v3"
+    with open(audio_path, "rb") as f:
+        files = {"file": (os.path.basename(audio_path), f)}
+        data = {"model": model, "response_format": "text"}
+        resp = requests.post(url, headers=headers, files=files, data=data, timeout=60)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:120]}")
+    text = (resp.text or "").strip().strip('"').strip("'")
+    if not text:
+        return "No speech detected. Please try again or type the medicine name."
+    return text
 
-**Alternative Methods:**
-• Type medicine names directly
-• Upload images for OCR
-• Use all other app features normally
 
-**Technical Support:**
-• Check system audio settings
-• Verify microphone is working
-• Try a different browser if applicable"""
+def groq_available() -> bool:
+    return config.has_groq()
